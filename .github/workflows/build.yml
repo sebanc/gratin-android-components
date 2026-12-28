@@ -1,0 +1,84 @@
+name: Build Gratin android components using Github Actions
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'main'
+    paths-ignore:
+      - 'README.md'
+      - 'BUILDING.md'
+concurrency:
+  group: environment-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build-gratin-android-components:
+    name: Build Gratin android components
+    runs-on: ubuntu-latest
+    steps:
+      - name: Free Disk Space (Ubuntu)
+        uses: jlumbroso/free-disk-space@main
+        with:
+          preinstalled-runtimes: true
+      - name: Free more disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo apt clean
+      - name: Display disk space
+        run: |
+          echo "Free space:"
+          df -h
+      - name: Create Swap
+        run: |
+          sudo fallocate -l 60G /root/swapfile
+          sudo chmod 600 /root/swapfile
+          sudo mkswap /root/swapfile
+          sudo swapon /root/swapfile
+      - name: Checkout source code
+        uses: actions/checkout@v6
+      - name: Build Gratin android components
+        run: sudo ./build-gratin-android-components.sh
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: gratin-android-components-build
+          path: ./out/gratin-android-*.sqsh
+          if-no-files-found: error
+  release:
+    name: Make a Gratin android components release
+    permissions:
+      contents: write
+    needs: build-gratin-android-components
+    runs-on: ubuntu-latest
+    steps:
+      - name: Free Disk Space (Ubuntu)
+        uses: jlumbroso/free-disk-space@main
+        with:
+          preinstalled-runtimes: true
+      - name: Display disk space
+        run: |
+          echo "Free space:"
+          df -h
+      - name: Download built artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: gratin-android-components-build
+      - name: Generate release details
+        run: |
+          RELEASE_FILE=$(ls gratin-android-*.sqsh)
+          RELEASE_VERSION=$(echo "$RELEASE_FILE" | cut -d'-' -f2,3)
+          RELEASE_DATE=$(echo "$RELEASE_FILE" | cut -d'_' -f2 | cut -d'.' -f1)
+          echo "Found Gratin android components release: ${RELEASE_FILE} with version ${RELEASE_VERSION} and date ${RELEASE_DATE}"
+          echo "RELEASE_FILE=${RELEASE_FILE}" >> $GITHUB_ENV
+          echo "RELEASE_TAG=${RELEASE_VERSION}-${RELEASE_DATE}" >> $GITHUB_ENV
+          echo "RELEASE_NAME=Gratin ${RELEASE_VERSION} components ${RELEASE_DATE}" >> $GITHUB_ENV
+          echo "RELEASE_SHA256=$(sha256sum gratin-${RELEASE_VERSION}-components_${RELEASE_DATE}.sqsh | cut -d' ' -f1)" >> $GITHUB_ENV
+      - name: Create a release and upload artifacts as assets
+        uses: ncipollo/release-action@v1
+        with:
+          artifacts: "${{ env.RELEASE_FILE }}"
+          token: ${{ secrets.GITHUB_TOKEN }}
+          prerelease: false
+          tag: "${{ env.RELEASE_TAG }}"
+          name: "${{ env.RELEASE_NAME }}"
+          commit: "${{ github.ref_name }}"
+          body: "${{ github.event.head_commit.message }}\n\nrelease_sha256sum=${{ env.RELEASE_SHA256 }}\n"
