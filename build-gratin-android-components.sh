@@ -13,8 +13,6 @@ curl -L https://geo.mirror.pkgbuild.com/iso/latest/archlinux-bootstrap-x86_64.ta
 tar --zstd --strip 1 -xf /tmp/archlinux-bootstrap.tar.zst -C ./chroot || { echo "Failed to extract arch chroot"; exit 1; }
 rm /tmp/archlinux-bootstrap.tar.zst || { echo "Failed to extract arch chroot"; exit 1; }
 
-#cp -r ./patches ./chroot/root/
-
 cat >./chroot/init <<CHROOT_INIT
 #!/bin/bash
 set -e
@@ -70,8 +68,8 @@ while read -r line; do
 	fi
 done < ./.repo/manifests/default.xml
 
-swappiness=\$(cat /proc/sys/vm/swappiness)
-echo 90 > /proc/sys/vm/swappiness
+#swappiness=\$(cat /proc/sys/vm/swappiness)
+#echo 90 > /proc/sys/vm/swappiness
 
 source build/envsetup.sh
 lunch aosp_cf_x86_64_phone-aosp_current-user

@@ -29,6 +29,10 @@ jobs:
           df -h
       - name: Create Swap
         run: |
+          echo zstd | sudo tee /sys/module/zswap/parameters/compressor
+          echo 1 | sudo tee /sys/module/zswap/parameters/enabled
+          echo 35 | sudo tee /sys/module/zswap/parameters/max_pool_percent
+          echo 0 | sudo tee /proc/sys/vm/page-cluster
           sudo fallocate -l 60G /root/swapfile
           sudo chmod 600 /root/swapfile
           sudo mkswap /root/swapfile
