@@ -34,7 +34,7 @@ git config --global user.name "A"
 git config --global advice.detachedHead false
 
 mkdir -p /root/android-build
-truncate -s 50G /root/build_image.img
+truncate -s 60G /root/build_image.img
 mkfs.btrfs /root/build_image.img
 mount -o compress-force=zstd /root/build_image.img /root/android-build
 cd /root/android-build
@@ -74,11 +74,12 @@ done < ./.repo/manifests/default.xml
 source build/envsetup.sh
 lunch aosp_cf_x86_64_phone-aosp_current-user
 m -j4 com.android.hardware.boot com.android.hardware.gatekeeper.nonsecure com.android.hardware.keymint.rust_nonsecure com.android.hardware.security.secretkeeper com.android.hardware.security.authgraph
-mkdir -p /root/android-build/out/final/android
-if [ -d ./out/target/product/vsoc_x86_64/system ]; then cp -r ./out/target/product/vsoc_x86_64/system /root/android-build/out/final/android/; fi
-if [ -d ./out/target/product/vsoc_x86_64/vendor ]; then cp -r ./out/target/product/vsoc_x86_64/vendor /root/android-build/out/final/android/; fi
-rm -rf ./out/target/product/vsoc_x86_64/system ./out/target/product/vsoc_x86_64/vendor
-find /root/android-build/out/final/android/vendor/apex/ -exec setfattr -h -n security.selinux -v 'u:object_r:vendor_apex_file:s0' {} +
+mkdir -p /root/android-build/final/android
+if [ -d ./out/target/product/vsoc_x86_64/system ]; then cp -r ./out/target/product/vsoc_x86_64/system /root/android-build/final/android/; fi
+if [ -d ./out/target/product/vsoc_x86_64/vendor ]; then cp -r ./out/target/product/vsoc_x86_64/vendor /root/android-build/final/android/; fi
+find /root/android-build/final/android/vendor/apex/ -exec setfattr -h -n security.selinux -v 'u:object_r:vendor_apex_file:s0' {} +
+rm -rf ./out/target ./prebuilts
+#rm -rf ./out/target/product/vsoc_x86_64/system ./out/target/product/vsoc_x86_64/vendor
 
 curl -L https://dl.google.com/android/repository/android-ndk-r${ANDROID_NDK_VER}-linux.zip -o /root/android-build/android-ndk.zip
 unzip -q android-ndk.zip -d /root/android-build/
@@ -315,8 +316,6 @@ rm -r ./build-cache/libdrm ./libdrm
 
 export PKG_CONFIG_LIBDIR="/root/android-build/out/gfxlibs/lib64/pkgconfig:/root/android-build/out/elfutils/lib64/pkgconfig:/root/android-build/llvm-android-x86_64/lib64/pkgconfig"
 
-CC="/root/android-build/android-ndk-r${ANDROID_NDK_VER}/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android${ANDROID_API}-clang" CXX="/root/android-build/android-ndk-r${ANDROID_NDK_VER}/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android${ANDROID_API}-clang++" AR="/root/android-build/android-ndk-r${ANDROID_NDK_VER}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar" RANLIB="/root/android-build/android-ndk-r${ANDROID_NDK_VER}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ranlib" STRIP="/root/android-build/android-ndk-r${ANDROID_NDK_VER}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" CFLAGS="-I/root/android-build/external/mesa3d/include/android_stub" make -C ./external/minigbm -j4 DRV_AMDGPU=1 DRV_I915=1 DRV_VIRTIO_GPU=1 DRV_XE=1 DESTDIR=/root/android-build/out/gfxlibs LIBDIR=lib64 install
-
 git clone --depth 1 -b 2.24.1 https://github.com/intel/libva.git
 sed -i 's/shared_library(/library(/g' ./libva/va/meson.build
 meson setup ./build-cache/libva ./libva --cross-file ./cross-android-x86_64 --prefix=/root/android-build/out/gfxlibs --libdir=lib64 -Dbuildtype=release -Dstrip=true -Ddriverdir=/vendor/lib64/dri -Dwith_x11=no -Dwith_glx=no -Dwith_wayland=no -Ddefault_library=both
@@ -344,6 +343,9 @@ for f in /root/android-build/out/gfxlibs/lib64/libvulkan_*.so; do
 done
 rm -r ./build-cache/mesa ./mesa
 
+bash
+CC="/root/android-build/android-ndk-r${ANDROID_NDK_VER}/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android${ANDROID_API}-clang" CXX="/root/android-build/android-ndk-r${ANDROID_NDK_VER}/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android${ANDROID_API}-clang++" AR="/root/android-build/android-ndk-r${ANDROID_NDK_VER}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar" RANLIB="/root/android-build/android-ndk-r${ANDROID_NDK_VER}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ranlib" STRIP="/root/android-build/android-ndk-r${ANDROID_NDK_VER}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" CFLAGS="-DDRV_AMDGPU -DDRV_I915 -DDRV_XE" make -C ./external/minigbm -j4 DRV_AMDGPU=1 DRV_I915=1 DRV_XE=1 DESTDIR=/root/android-build/out/gfxlibs LIBDIR=lib64 install
+
 git clone --depth 1 -b intel-gmmlib-22.10.2 https://github.com/intel/gmmlib.git
 cmake -S ./gmmlib -B ./build-cache/gmmlib -G Ninja -DCMAKE_TOOLCHAIN_FILE=/root/android-build/android-ndk-r${ANDROID_NDK_VER}/build/cmake/android.toolchain.cmake -DCMAKE_INSTALL_DO_STRIP=ON -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-${ANDROID_API} -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/root/android-build/out/gfxlibs -DCMAKE_INSTALL_LIBDIR=lib64 -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DRUN_TEST_SUITE=OFF
 ninja -C ./build-cache/gmmlib install
@@ -355,12 +357,12 @@ CFLAGS="-I/root/android-build/external/mesa3d/include/android_stub" cmake -S ./m
 ninja -C ./build-cache/media-driver install
 rm -r ./build-cache/media-driver ./libva ./media-driver
 
-mkdir -p /root/android-build/out/final/mesa/vendor
-cp -r /root/android-build/out/gfxlibs/lib64 /root/android-build/out/final/mesa/vendor/lib64
-rm -r /root/android-build/out/gfxlibs /root/android-build/out/final/mesa/vendor/lib64/pkgconfig
-find /root/android-build/out/final/mesa/vendor/lib64/ -exec setfattr -h -n security.selinux -v 'u:object_r:same_process_hal_file:s0' {} +
+mkdir -p /root/android-build/final/mesa/vendor
+cp -r /root/android-build/out/gfxlibs/lib64 /root/android-build/final/mesa/vendor/lib64
+find /root/android-build/final/mesa/vendor/lib64/ -exec setfattr -h -n security.selinux -v 'u:object_r:same_process_hal_file:s0' {} +
+rm -r /root/android-build/out/gfxlibs /root/android-build/final/mesa/vendor/lib64/pkgconfig
 
-mksquashfs /root/android-build/out/final /root/gratin-"${ANDROID_BRANCH}"-components_\$(date +"%Y%m%d").sqsh -noappend -force-uid 0 -force-gid 0 -comp xz
+mksquashfs /root/android-build/final /root/gratin-"${ANDROID_BRANCH}"-components_\$(date +"%Y%m%d").sqsh -noappend -force-uid 0 -force-gid 0 -comp xz
 
 echo \${swappiness} > /proc/sys/vm/swappiness
 
