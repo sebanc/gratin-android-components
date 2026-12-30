@@ -13,6 +13,8 @@ curl -L https://geo.mirror.pkgbuild.com/iso/latest/archlinux-bootstrap-x86_64.ta
 tar --zstd --strip 1 -xf /tmp/archlinux-bootstrap.tar.zst -C ./chroot || { echo "Failed to extract arch chroot"; exit 1; }
 rm /tmp/archlinux-bootstrap.tar.zst || { echo "Failed to extract arch chroot"; exit 1; }
 
+cp -r ./minigbm-mesa ./patches ./chroot/root/ || { echo "Failed to copy Gratin patches"; exit 1; }
+
 cat >./chroot/init <<CHROOT_INIT
 #!/bin/bash
 set -e
@@ -68,21 +70,22 @@ while read -r line; do
 	fi
 done < ./.repo/manifests/default.xml
 
-#swappiness=\$(cat /proc/sys/vm/swappiness)
-#echo 90 > /proc/sys/vm/swappiness
-
 source build/envsetup.sh
 lunch aosp_cf_x86_64_phone-aosp_current-user
+sed -i -e 's|^\t"path/filepath"$|&\n\t"runtime/debug"|' -e 's|^\tflag.Parse()$|&\n\tdebug.SetGCPercent(50)\n\tdebug.SetMemoryLimit(24 << 30)|' build/soong/cmd/soong_build/main.go
+grep -n 'debug\.' build/soong/cmd/soong_build/main.go
 m -j4 com.android.hardware.boot com.android.hardware.gatekeeper.nonsecure com.android.hardware.keymint.rust_nonsecure com.android.hardware.security.secretkeeper com.android.hardware.security.authgraph
-mkdir -p /root/android-build/final/android
-if [ -d ./out/target/product/vsoc_x86_64/system ]; then cp -r ./out/target/product/vsoc_x86_64/system /root/android-build/final/android/; fi
-if [ -d ./out/target/product/vsoc_x86_64/vendor ]; then cp -r ./out/target/product/vsoc_x86_64/vendor /root/android-build/final/android/; fi
-find /root/android-build/final/android/vendor/apex/ -exec setfattr -h -n security.selinux -v 'u:object_r:vendor_apex_file:s0' {} +
+mkdir -p ./final/android
+if [ -d ./out/target/product/vsoc_x86_64/system ]; then cp -r ./out/target/product/vsoc_x86_64/system ./final/android/; fi
+if [ -d ./out/target/product/vsoc_x86_64/vendor ]; then cp -r ./out/target/product/vsoc_x86_64/vendor ./final/android/; fi
+find ./final/android/vendor/apex/ -exec setfattr -h -n security.selinux -v 'u:object_r:vendor_apex_file:s0' {} +
+mv ./prebuilts/build-tools ./build-tools
 rm -rf ./out/target ./prebuilts
-#rm -rf ./out/target/product/vsoc_x86_64/system ./out/target/product/vsoc_x86_64/vendor
+mkdir ./prebuilts
+mv ./build-tools ./prebuilts/build-tools
 
-curl -L https://dl.google.com/android/repository/android-ndk-r${ANDROID_NDK_VER}-linux.zip -o /root/android-build/android-ndk.zip
-unzip -q android-ndk.zip -d /root/android-build/
+curl -L https://dl.google.com/android/repository/android-ndk-r${ANDROID_NDK_VER}-linux.zip -o ./android-ndk.zip
+unzip -q android-ndk.zip -d .
 rm android-ndk.zip
 export PATH=/root/android-build/android-ndk-r${ANDROID_NDK_VER}/toolchains/llvm/prebuilt/linux-x86_64/bin:\$PATH
 
@@ -199,7 +202,7 @@ static inline void argp_help(const struct argp *argp, FILE *stream, unsigned fla
 
 #pragma GCC diagnostic pop
 ARGPARSE
-cat >/root/android-build/bionic-compat/libintl.h <<'LIBINTL'
+cat >./bionic-compat/libintl.h <<'LIBINTL'
 #pragma once
 #define gettext(msgid) ((char *)(msgid))
 #define dgettext(domainname, msgid) ((char *)(msgid))
@@ -210,7 +213,7 @@ cat >/root/android-build/bionic-compat/libintl.h <<'LIBINTL'
 #define bindtextdomain(domainname, dirname) ((char *)(dirname))
 #define bind_textdomain_codeset(domainname, codeset) ((char *)(codeset))
 LIBINTL
-cat >/root/android-build/bionic-compat/obstack.h <<'OBSTACK'
+cat >./bionic-compat/obstack.h <<'OBSTACK'
 #pragma once
 #include <stddef.h>
 #include <stdlib.h>
@@ -257,19 +260,19 @@ sed -i '/Requires.private:/d' /root/android-build/out/elfutils/lib64/pkgconfig/l
 rm -r ./out/elfutils/lib64/libelf*.so* ./elfutils ./bionic-compat
 
 git clone --depth 1 -b llvmorg-21.1.8 https://github.com/llvm/llvm-project
-cmake -S ./llvm-project/llvm -B ./build-cache/llvm -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/root/android-build/llvm-android-x86_64 -DCMAKE_TOOLCHAIN_FILE=/root/android-build/android-ndk-r${ANDROID_NDK_VER}/build/cmake/android.toolchain.cmake -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-${ANDROID_API} -DLLVM_HOST_TRIPLE=x86_64-linux-android${ANDROID_API} -DLLVM_LIBDIR_SUFFIX=64 -DLLVM_ENABLE_PROJECTS="llvm;clang;lld;libclc" -DLLVM_TARGETS_TO_BUILD="X86;AMDGPU" -DLLVM_BUILD_STATIC=ON -DLLVM_ENABLE_RTTI=ON -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_ZLIB=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_INCLUDE_TESTS=OFF -DLLVM_BUILD_EXAMPLES=OFF -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_ENABLE_PLUGINS=OFF -DCLANG_INCLUDE_TESTS=OFF -DCLANG_TOOL_C_INDEX_TEST_BUILD=OFF
+cmake -S ./llvm-project/llvm -B ./build-cache/llvm -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/root/android-build/llvm-android-x86_64 -DCMAKE_TOOLCHAIN_FILE=/root/android-build/android-ndk-r${ANDROID_NDK_VER}/build/cmake/android.toolchain.cmake -DCMAKE_C_FLAGS=-g0 -DCMAKE_CXX_FLAGS=-g0 -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-${ANDROID_API} -DLLVM_HOST_TRIPLE=x86_64-linux-android${ANDROID_API} -DLLVM_LIBDIR_SUFFIX=64 -DLLVM_ENABLE_PROJECTS="llvm;clang;lld;libclc" -DLLVM_TARGETS_TO_BUILD="X86;AMDGPU" -DLLVM_BUILD_STATIC=ON -DLLVM_ENABLE_RTTI=ON -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_ZLIB=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_INCLUDE_TESTS=OFF -DLLVM_BUILD_EXAMPLES=OFF -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_ENABLE_PLUGINS=OFF -DCLANG_INCLUDE_TESTS=OFF -DCLANG_TOOL_C_INDEX_TEST_BUILD=OFF
 ninja -C ./build-cache/llvm install
 rm -rf ./build-cache/llvm ./llvm-project
 git clone -b vulkan-sdk-1.4.363.0 --depth 1 https://github.com/KhronosGroup/SPIRV-Headers.git
-cmake -S ./SPIRV-Headers/ -B ./build-cache/spirv-headers -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/root/android-build/llvm-android-x86_64 -DCMAKE_TOOLCHAIN_FILE=/root/android-build/android-ndk-r${ANDROID_NDK_VER}/build/cmake/android.toolchain.cmake -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-${ANDROID_API} -DLLVM_HOST_TRIPLE=x86_64-linux-android${ANDROID_API} -DCMAKE_INSTALL_LIBDIR=lib64
+cmake -S ./SPIRV-Headers/ -B ./build-cache/spirv-headers -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/root/android-build/llvm-android-x86_64 -DCMAKE_TOOLCHAIN_FILE=/root/android-build/android-ndk-r${ANDROID_NDK_VER}/build/cmake/android.toolchain.cmake -DCMAKE_C_FLAGS=-g0 -DCMAKE_CXX_FLAGS=-g0 -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-${ANDROID_API} -DLLVM_HOST_TRIPLE=x86_64-linux-android${ANDROID_API} -DCMAKE_INSTALL_LIBDIR=lib64
 ninja -C ./build-cache/spirv-headers install
 rm -rf ./build-cache/spirv-headers ./SPIRV-Headers
 git clone -b vulkan-sdk-1.4.363.0 --depth 1 https://github.com/KhronosGroup/SPIRV-Tools.git
-cmake -S ./SPIRV-Tools/ -B ./build-cache/spirv-tools -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/root/android-build/llvm-android-x86_64 -DCMAKE_TOOLCHAIN_FILE=/root/android-build/android-ndk-r${ANDROID_NDK_VER}/build/cmake/android.toolchain.cmake -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-${ANDROID_API} -DLLVM_HOST_TRIPLE=x86_64-linux-android${ANDROID_API} -DCMAKE_INSTALL_LIBDIR=lib64 -DSPIRV-Headers_SOURCE_DIR=/root/android-build/llvm-android-x86_64
+cmake -S ./SPIRV-Tools/ -B ./build-cache/spirv-tools -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/root/android-build/llvm-android-x86_64 -DCMAKE_TOOLCHAIN_FILE=/root/android-build/android-ndk-r${ANDROID_NDK_VER}/build/cmake/android.toolchain.cmake -DCMAKE_C_FLAGS=-g0 -DCMAKE_CXX_FLAGS=-g0 -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-${ANDROID_API} -DLLVM_HOST_TRIPLE=x86_64-linux-android${ANDROID_API} -DCMAKE_INSTALL_LIBDIR=lib64 -DSPIRV-Headers_SOURCE_DIR=/root/android-build/llvm-android-x86_64
 ninja -C ./build-cache/spirv-tools install
 rm -rf ./build-cache/spirv-tools ./SPIRV-Tools
 git clone -b v21.1.8 --depth 1 https://github.com/KhronosGroup/SPIRV-LLVM-Translator.git
-cmake -S ./SPIRV-LLVM-Translator -B ./build-cache/spirv-llvm-translator -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/root/android-build/llvm-android-x86_64 -DCMAKE_TOOLCHAIN_FILE=/root/android-build/android-ndk-r${ANDROID_NDK_VER}/build/cmake/android.toolchain.cmake -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-${ANDROID_API} -DLLVM_HOST_TRIPLE=x86_64-linux-android${ANDROID_API} -DCMAKE_INSTALL_LIBDIR=lib64 -DSPIRV-Headers_SOURCE_DIR=/root/android-build/llvm-android-x86_64 -DLLVM_DIR=/root/android-build/llvm-android-x86_64/lib64/cmake/llvm
+cmake -S ./SPIRV-LLVM-Translator -B ./build-cache/spirv-llvm-translator -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/root/android-build/llvm-android-x86_64 -DCMAKE_TOOLCHAIN_FILE=/root/android-build/android-ndk-r${ANDROID_NDK_VER}/build/cmake/android.toolchain.cmake -DCMAKE_C_FLAGS=-g0 -DCMAKE_CXX_FLAGS=-g0 -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-${ANDROID_API} -DLLVM_HOST_TRIPLE=x86_64-linux-android${ANDROID_API} -DCMAKE_INSTALL_LIBDIR=lib64 -DSPIRV-Headers_SOURCE_DIR=/root/android-build/llvm-android-x86_64 -DLLVM_DIR=/root/android-build/llvm-android-x86_64/lib64/cmake/llvm
 ninja -C ./build-cache/spirv-llvm-translator install
 rm -rf ./build-cache/spirv-llvm-translator ./SPIRV-LLVM-Translator
 
@@ -325,13 +328,15 @@ rm /root/android-build/out/gfxlibs/lib64/libva*
 patchelf --set-soname libva.so /root/android-build/out/gfxlibs/lib64/libva.so
 sed -i 's@-lva-drm@-lva@g' /root/android-build/out/gfxlibs/lib64/pkgconfig/libva-drm.pc
 rm -r ./build-cache/libva
-
-git clone --depth 1 -b mesa-26.2.7 https://gitlab.freedesktop.org/mesa/mesa.git
-CC=/usr/bin/clang CXX=/usr/bin/clang++ LLVM_CONFIG=/usr/bin/llvm-config PKG_CONFIG_LIBDIR=/usr/lib/pkgconfig meson setup ./build-cache/mesa_clc mesa --prefix=/usr -Dbuildtype=release -Dstrip=true -Dmesa-clc=enabled -Dinstall-mesa-clc=true -Dgallium-drivers=[] -Dvulkan-drivers=[] -Dplatforms=[] -Dglx=disabled -Degl=disabled -Dgles1=disabled -Dgles2=disabled -Dopengl=false -Dllvm=enabled
+ 
+git clone --depth 1 -b mesa-26.3.3 https://gitlab.freedesktop.org/mesa/mesa.git
+(cd mesa && patch -p1 < /root/patches/mesa/mesa-u_gralloc-minigbm-mesa.patch)
+CC=/usr/bin/clang CXX=/usr/bin/clang++ LLVM_CONFIG=/usr/bin/llvm-config PKG_CONFIG_LIBDIR=/usr/lib/pkgconfig meson setup ./build-cache/mesa_clc ./mesa --prefix=/usr -Dbuildtype=release -Dstrip=true -Dmesa-clc=enabled -Dinstall-mesa-clc=true -Dgallium-drivers=[] -Dvulkan-drivers=[] -Dplatforms=[] -Dglx=disabled -Degl=disabled -Dgles1=disabled -Dgles2=disabled -Dopengl=false -Dllvm=enabled
 ninja -C ./build-cache/mesa_clc install
 rm -r ./build-cache/mesa_clc
-meson setup ./build-cache/mesa ./mesa --cross-file ./cross-android-x86_64 --prefix=/root/android-build/out/gfxlibs --libdir=lib64 -Dbuildtype=release -Dstrip=true -Dplatforms=android -Dshared-llvm=disabled -Dandroid-stub=true -Dplatform-sdk-version=${ANDROID_API} -Dandroid-libbacktrace=disabled -Degl=enabled -Dgbm=disabled -Dgles1=enabled -Dgles2=enabled -Dglx=disabled -Dgallium-drivers=iris,crocus,llvmpipe,nouveau,r600,radeonsi,softpipe,virgl,zink -Dvulkan-drivers=amd,intel,intel_hasvk,nouveau,swrast,virtio -Dvideo-codecs=all -Degl-lib-suffix=_mesa -Dgles-lib-suffix=_mesa -Ddri-drivers-path=/vendor/lib64/dri -Dgallium-va=enabled -Dzstd=disabled -Dmesa-clc=system -Dinstall-mesa-clc=false -Dprecomp-compiler=system
-LIBCLANG_PATH="/root/android-build/android-ndk-r${ANDROID_NDK_VER}/toolchains/llvm/prebuilt/linux-x86_64/lib" BINDGEN_EXTRA_CLANG_ARGS="-target x86_64-linux-android${ANDROID_API} --sysroot=/root/android-build/android-ndk-r${ANDROID_NDK_VER}/toolchains/llvm/prebuilt/linux-x86_64/sysroot"  ninja -C ./build-cache/mesa install
+meson setup ./build-cache/mesa ./mesa --cross-file ./cross-android-x86_64 --prefix=/root/android-build/out/gfxlibs --libdir=lib64 -Dbuildtype=release -Dstrip=true -Dplatforms=android -Dshared-llvm=disabled -Dandroid-stub=true -Dplatform-sdk-version=${ANDROID_API} -Dandroid-libbacktrace=disabled -Degl=enabled -Dgbm=enabled -Dgles1=enabled -Dgles2=enabled -Dglx=disabled -Dgallium-drivers=iris,crocus,llvmpipe,nouveau,r600,radeonsi,softpipe,virgl,zink -Dvulkan-drivers=amd,intel,nouveau,swrast,virtio -Dvideo-codecs=all -Degl-lib-suffix=_mesa -Dgles-lib-suffix=_mesa -Ddri-drivers-path=/vendor/lib64/dri -Dgallium-va=enabled -Dzstd=disabled -Dmesa-clc=system -Dinstall-mesa-clc=false -Dprecomp-compiler=system
+sed -i -E "s/ '?-Wl,-rpath,'?( |\\$)/\1/g" ./build-cache/mesa/build.ninja
+LIBCLANG_PATH="/root/android-build/android-ndk-r${ANDROID_NDK_VER}/toolchains/llvm/prebuilt/linux-x86_64/lib" BINDGEN_EXTRA_CLANG_ARGS="-target x86_64-linux-android${ANDROID_API} --sysroot=/root/android-build/android-ndk-r${ANDROID_NDK_VER}/toolchains/llvm/prebuilt/linux-x86_64/sysroot" ninja -C ./build-cache/mesa install
 mkdir /root/android-build/out/gfxlibs/lib64/egl
 mv /root/android-build/out/gfxlibs/lib64/libEGL*.so /root/android-build/out/gfxlibs/lib64/egl/
 mv /root/android-build/out/gfxlibs/lib64/libGL*.so /root/android-build/out/gfxlibs/lib64/egl/
@@ -343,8 +348,8 @@ for f in /root/android-build/out/gfxlibs/lib64/libvulkan_*.so; do
 done
 rm -r ./build-cache/mesa ./mesa
 
-bash
-CC="/root/android-build/android-ndk-r${ANDROID_NDK_VER}/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android${ANDROID_API}-clang" CXX="/root/android-build/android-ndk-r${ANDROID_NDK_VER}/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android${ANDROID_API}-clang++" AR="/root/android-build/android-ndk-r${ANDROID_NDK_VER}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar" RANLIB="/root/android-build/android-ndk-r${ANDROID_NDK_VER}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ranlib" STRIP="/root/android-build/android-ndk-r${ANDROID_NDK_VER}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" CFLAGS="-DDRV_AMDGPU -DDRV_I915 -DDRV_XE" make -C ./external/minigbm -j4 DRV_AMDGPU=1 DRV_I915=1 DRV_XE=1 DESTDIR=/root/android-build/out/gfxlibs LIBDIR=lib64 install
+cp -r /root/minigbm-mesa ./external/minigbm-mesa
+./external/minigbm-mesa/build.sh /root/android-build /root/android-build/android-ndk-r${ANDROID_NDK_VER} ${ANDROID_API}
 
 git clone --depth 1 -b intel-gmmlib-22.10.2 https://github.com/intel/gmmlib.git
 cmake -S ./gmmlib -B ./build-cache/gmmlib -G Ninja -DCMAKE_TOOLCHAIN_FILE=/root/android-build/android-ndk-r${ANDROID_NDK_VER}/build/cmake/android.toolchain.cmake -DCMAKE_INSTALL_DO_STRIP=ON -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-${ANDROID_API} -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/root/android-build/out/gfxlibs -DCMAKE_INSTALL_LIBDIR=lib64 -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DRUN_TEST_SUITE=OFF
@@ -353,7 +358,8 @@ rm -r ./build-cache/gmmlib ./gmmlib
 
 git clone --depth 1 -b intel-media-26.4.4 https://github.com/intel/media-driver.git
 sed -i 's@ m pthread dl"@ m log dl"@g' ./media-driver/media_driver/media_top_cmake.cmake
-CFLAGS="-I/root/android-build/external/mesa3d/include/android_stub" cmake -S ./media-driver -B ./build-cache/media-driver -G Ninja -DCMAKE_TOOLCHAIN_FILE=/root/android-build/android-ndk-r${ANDROID_NDK_VER}/build/cmake/android.toolchain.cmake -DCMAKE_INSTALL_DO_STRIP=ON -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-${ANDROID_API} -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/root/android-build/out/gfxlibs -DCMAKE_INSTALL_LIBDIR=lib64 -DCMAKE_C_FLAGS="-I/root/android-build/system/core/libutils/include -I/root/android-build/system/logging/liblog/include -I/root/android-build/libva" -DCMAKE_CXX_FLAGS="-I/root/android-build/system/core/libutils/include -I/root/android-build/system/logging/liblog/include -I/root/android-build/libva" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_LIBDIR=lib64 -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DLIBVA_DRIVERS_PATH=/root/android-build/out/gfxlibs/lib64/dri -DBUILD_CMRTLIB=OFF -DMEDIA_RUN_TEST_SUITE=OFF -DMEDIA_BUILD_FATAL_WARNINGS=OFF
+#CFLAGS="-I/root/android-build/external/mesa3d/include/android_stub" cmake -S ./media-driver -B ./build-cache/media-driver -G Ninja -DCMAKE_TOOLCHAIN_FILE=/root/android-build/android-ndk-r${ANDROID_NDK_VER}/build/cmake/android.toolchain.cmake -DCMAKE_INSTALL_DO_STRIP=ON -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-${ANDROID_API} -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/root/android-build/out/gfxlibs -DCMAKE_INSTALL_LIBDIR=lib64 -DCMAKE_C_FLAGS="-I/root/android-build/system/core/libutils/include -I/root/android-build/system/logging/liblog/include -I/root/android-build/libva" -DCMAKE_CXX_FLAGS="-I/root/android-build/system/core/libutils/include -I/root/android-build/system/logging/liblog/include -I/root/android-build/libva" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_LIBDIR=lib64 -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DLIBVA_DRIVERS_PATH=/root/android-build/out/gfxlibs/lib64/dri -DBUILD_CMRTLIB=OFF -DMEDIA_RUN_TEST_SUITE=OFF -DMEDIA_BUILD_FATAL_WARNINGS=OFF
+CFLAGS="-I/root/android-build/external/mesa3d/include/android_stub" cmake -S ./media-driver -B ./build-cache/media-driver -G Ninja -DCMAKE_TOOLCHAIN_FILE=/root/android-build/android-ndk-r${ANDROID_NDK_VER}/build/cmake/android.toolchain.cmake -DCMAKE_INSTALL_DO_STRIP=ON -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-${ANDROID_API} -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/root/android-build/out/gfxlibs -DCMAKE_INSTALL_LIBDIR=lib64 -DCMAKE_C_FLAGS="-I/root/android-build/system/core/libutils/include -I/root/android-build/system/logging/liblog/include -I/root/android-build/external/libva -g0" -DCMAKE_CXX_FLAGS="-I/root/android-build/system/core/libutils/include -I/root/android-build/system/logging/liblog/include -I/root/android-build/external/libva -g0" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_LIBDIR=lib64 -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DLIBVA_DRIVERS_PATH=/root/android-build/out/gfxlibs/lib64/dri -DBUILD_CMRTLIB=OFF -DMEDIA_RUN_TEST_SUITE=OFF -DMEDIA_BUILD_FATAL_WARNINGS=OFF
 ninja -C ./build-cache/media-driver install
 rm -r ./build-cache/media-driver ./libva ./media-driver
 
